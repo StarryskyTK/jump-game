@@ -64,16 +64,6 @@
   .setting-val { font: bold 14px "Courier New", monospace; color: #555; width: 44px; text-align: right; }
   #sensRange { flex: 1; accent-color: #555; cursor: pointer; height: 20px; }
   .setting-note { font-size: 11px; color: #bbb; margin-top: 6px; letter-spacing: 0; }
-  .vib-row { margin-top: 10px; }
-  .vib-btn {
-    font: bold 12px "Courier New", monospace; color: #555; background: #fff;
-    border: 2px solid #777; padding: 3px 12px; cursor: pointer; letter-spacing: 1px;
-    box-shadow: 2px 2px 0 #ddd; touch-action: manipulation;
-  }
-  .vib-btn:active { transform: translate(2px, 2px); box-shadow: 0 0 0 #ddd; }
-  .vib-btn.off { color: #aaa; border-color: #ccc; box-shadow: 1px 1px 0 #eee; }
-  .vib-btn.na { color: #bbb; border-color: #ddd; cursor: default; box-shadow: none; }
-  .vib-state { font-size: 11px; color: #aaa; letter-spacing: 0; flex: 1; cursor: pointer; text-decoration: underline dotted #ccc; touch-action: manipulation; }
   .focus { outline: 3px dashed #777; outline-offset: 3px; }
   .touch-controls { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
   .touch-controls.hidden { display: none; }
@@ -116,11 +106,6 @@
         <span class="setting-val" id="sensVal">100%</span>
       </div>
       <div class="setting-note">越大移动越快（- / = 键也可调，自动保存）</div>
-      <div class="setting-row vib-row">
-        <span class="setting-label">手机震动</span>
-        <button class="vib-btn" id="vibBtn">开启</button>
-        <span class="vib-state" id="vibState">点此测试</span>
-      </div>
     </div>
     <button class="btn" id="startBtn">开始游戏</button>
     <button class="btn hidden" id="restartBtn">重新开始</button>
@@ -189,8 +174,6 @@
   // ---------- 移动灵敏度设置（50% ~ 200%） ----------
   const sensRange = document.getElementById('sensRange');
   const sensVal = document.getElementById('sensVal');
-  const vibBtn = document.getElementById('vibBtn');
-  const vibState = document.getElementById('vibState');
   let sensitivity = 1;
   function setSens(v) {
     v = clamp(Math.round(v / 10) * 10, 50, 200);
@@ -227,154 +210,9 @@
   const sPower = () => beep(500, 0.28, 0.04, 1200);
   const sOver = () => beep(260, 0.45, 0.04, 70);
 
-  // ---------- 手机震动（Vibration API）· 手势优先版 ----------
-  // 各浏览器内核对震动的放行规则不一样，踩坑总结：
-  // 1. 很多内核（WebView 系 / Via / 国产壳）只允许「用户手势处理函数里同步发起」的震动，
-  //    游戏过程中异步调用的 vibrate() 会被静默忽略 → 被拒的震动挂起来，等下一次手势立刻补发
-  // 2. 数字形式 / 数组形式接受度不同 → 两种都试，记住哪种被接受
-  // 3. 内嵌 iframe 会被浏览器静默拦截 → 检测到后提供一键「用浏览器打开」
-  const PHONE_VIB = {
-    jump:   { ms: 30,  strong: 0.3 },  // 普通跳跃：轻点一下
-    brk:    { ms: 40,  strong: 0.45 }, // 平台碎裂
-    start:  { ms: 50,  strong: 0.55 }, // 开始 / 继续
-    spring: { ms: 80,  strong: 0.8 },  // 弹簧：明显
-    rocket: { ms: 120, strong: 0.9 },  // 火箭：强
-    over:   { ms: 220, strong: 1 }     // 结束：最长最重
-  };
-  let vibOn = true;
-  try { vibOn = localStorage.getItem('pixelJumpVib') !== '0'; } catch (e) {}
-  let lastVibAt = -1000;
-  function isIOS() {
-    const ua = navigator.userAgent || '';
-    return /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1);
-  }
-  function isVia() { return /Via\//i.test(navigator.userAgent || ''); }
-  function inIframe() {
-    try { return window.self !== window.top; } catch (e) { return true; }
-  }
-  function vibSupported() {
-    const nav = navigator;
-    return typeof nav.vibrate === 'function' || typeof nav.webkitVibrate === 'function' ||
-           typeof nav.mozVibrate === 'function' || typeof nav.msVibrate === 'function';
-  }
-  // 底层发震：逐个尝试所有已知调用形式，成功的形式会被记住，下次优先用
-  const VIB_FORM_NAMES = ['vibrate(数字)', 'vibrate([数组])', 'webkitVibrate', 'mozVibrate', 'msVibrate'];
-  let vibForm = -1;        // 上次成功的调用形式下标
-  let vibLastResult = '';  // 诊断信息：最近一次被系统接受的形式
-  function vibOnce(ms) {
-    const nav = navigator;
-    const forms = [
-      function () { return nav.vibrate(ms); },
-      function () { return nav.vibrate([ms]); },
-      function () { return nav.webkitVibrate(ms); },
-      function () { return nav.mozVibrate([ms]); },
-      function () { return nav.msVibrate(ms); }
-    ];
-    const tryForm = function (i) {
-      try {
-        const r = forms[i]();
-        if (r !== false) { vibForm = i; vibLastResult = VIB_FORM_NAMES[i]; return true; }
-      } catch (e) {}
-      return false;
-    };
-    if (vibForm >= 0 && vibForm < forms.length && tryForm(vibForm)) return true;
-    for (let i = 0; i < forms.length; i++) {
-      if (i === vibForm) continue;
-      if (tryForm(i)) return true;
-    }
-    return false;
-  }
-  // 游戏事件震动：系统当场拒绝（典型原因是没有手势激活）就挂起，等下一次手势补发
-  let pendingVibMs = 0, pendingVibAt = 0;
-  function phoneVibrate(kind, strength) {
-    if (!vibOn || !vibSupported()) return;
-    const now = (window.performance && performance.now) ? performance.now() : Date.now();
-    const conf = PHONE_VIB[kind] || { ms: 30, strong: 0.4 };
-    // 轻事件窗口短、重事件窗口长，避免连跳时把弹簧/火箭这种重要反馈吞掉
-    const win = conf.ms >= 60 ? 80 : 45;
-    if (now - lastVibAt < win) return;
-    lastVibAt = now;
-    const s = clamp(typeof strength === 'number' ? strength : conf.strong, 0, 1);
-    const ms = Math.max(10, Math.round(conf.ms * (0.85 + 0.3 * s)));
-    if (vibOnce(ms)) { pendingVibMs = 0; return; }
-    pendingVibMs = ms; pendingVibAt = now;
-  }
-  function flushPendingVib() {
-    if (!vibOn || !pendingVibMs) return;
-    const now = (window.performance && performance.now) ? performance.now() : Date.now();
-    if (now - pendingVibAt > 500) { pendingVibMs = 0; return; }
-    const ms = pendingVibMs; pendingVibMs = 0;
-    vibOnce(ms);
-  }
-  // 每种手势都可能触发补发（capture 最早拿到，passive 不影响滚动）
-  ['pointerdown', 'touchstart', 'keydown'].forEach(function (t) {
-    window.addEventListener(t, flushPendingVib, { passive: true, capture: true });
-  });
-  // 手势内直接发震（屏幕按钮按压反馈、菜单点按反馈），绕过所有限流
-  function tapVib(ms) { if (vibOn && vibSupported()) vibOnce(ms || 20); }
-  // 与手柄震动调用一一对应：25=普通跳 50=碎裂 60=开始 120=弹簧 260=火箭 550=结束
-  function vibKindOf(duration) {
-    if (duration <= 30) return 'jump';
-    if (duration <= 55) return 'brk';
-    if (duration <= 75) return 'start';
-    if (duration <= 150) return 'spring';
-    if (duration <= 300) return 'rocket';
-    return 'over';
-  }
-  function vibHintText() {
-    if (!vibSupported()) return isIOS() ? 'iPhone 网页无法震动' : '浏览器无震动接口';
-    if (!vibOn) return '已关闭';
-    if (inIframe()) return '点此用浏览器打开';
-    if (isVia()) return '点此测试（Via 内核可能不支持）';
-    return '点此测试长震';
-  }
-  function updateVibUI() {
-    if (!vibBtn || !vibState) return;
-    if (!vibSupported()) {
-      vibBtn.textContent = '不支持';
-      vibBtn.className = 'vib-btn na';
-      vibState.textContent = vibHintText();
-      return;
-    }
-    vibBtn.textContent = vibOn ? '开启' : '关闭';
-    vibBtn.className = 'vib-btn' + (vibOn ? '' : ' off');
-    vibState.textContent = vibHintText();
-  }
-  function toggleVib() {
-    if (!vibSupported()) { vibState.textContent = vibHintText(); return; }
-    vibOn = !vibOn;
-    try { localStorage.setItem('pixelJumpVib', vibOn ? '1' : '0'); } catch (e) {}
-    updateVibUI();
-    if (vibOn) {
-      lastVibAt = -1000;
-      // 这里在 click 手势里同步发震，是大多数内核必定放行的路径
-      tapVib(160);
-      vibState.textContent = vibLastResult ? ('测试震动已发出（' + vibLastResult + '）') : '系统拒绝了震动调用';
-    }
-  }
-  if (vibBtn) vibBtn.addEventListener('click', function (e) { e.preventDefault(); toggleVib(); });
-  // 点状态文字：
-  //  - 在内嵌预览里 → 新窗口打开本页（iframe 里的页面震动会被浏览器拦截）
-  //  - 正常页面 → 发 400ms 长震，并回报诊断结果
-  if (vibState) vibState.addEventListener('click', function () {
-    if (!vibOn) { vibState.textContent = '已关闭'; return; }
-    if (inIframe()) {
-      try { window.open(location.href, '_blank'); vibState.textContent = '已在新窗口打开'; }
-      catch (e) { vibState.textContent = '请复制地址到浏览器打开'; }
-      return;
-    }
-    if (!vibSupported()) { vibState.textContent = vibHintText(); return; }
-    const ok = vibOnce(400);
-    vibState.textContent = ok ? ('长震已发出（' + vibLastResult + '）')
-                              : '被系统拒绝：请检查系统「触摸振动」开关';
-  });
-  updateVibUI();
-
-  // ---------- 震动总入口（手机 + 手柄同时触发） ----------
+  // ---------- 手柄震动 ----------
   let activePad = null;
   function rumble(duration, strong, weak) {
-    phoneVibrate(vibKindOf(duration), strong);
-    // 手柄震动
     const gp = activePad;
     if (!gp) return;
     try {
@@ -439,7 +277,6 @@
     const btns = modesEl.querySelectorAll('.mode');
     for (let i = 0; i < btns.length; i++) list.push(btns[i]);
     list.push(sensRange);
-    list.push(vibBtn);
     list.push(startBtnEl);
     if (!restartBtnEl.classList.contains('hidden')) list.push(restartBtnEl);
     return list;
@@ -470,7 +307,6 @@
     if (el.classList.contains('mode')) { selectMode(el.dataset.mode); handleAction(); }
     else if (el === startBtnEl) handleAction();
     else if (el === restartBtnEl) restartGame();
-    else if (el === vibBtn) toggleVib();
     // 灵敏度滑块：不触发，左右键用来调值
   }
   function updateTouchControls() {
@@ -481,8 +317,9 @@
   function handleMenuKey(c) {
     if (c === 'ArrowDown' || c === 'KeyS') { moveFocus(1); return; }
     if (c === 'ArrowUp' || c === 'KeyW') { moveFocus(-1); return; }
-    if (c === 'ArrowLeft' || c === 'KeyA') { if (focusedEl() === sensRange) setSens(sensitivity * 100 - 10); return; }
-    if (c === 'ArrowRight' || c === 'KeyD') { if (focusedEl() === sensRange) setSens(sensitivity * 100 + 10); return; }
+    // 菜单里左右键无条件调灵敏度，和提示「←→ 调灵敏度」一致，不必先聚焦到滑块
+    if (c === 'ArrowLeft' || c === 'KeyA') { setSens(sensitivity * 100 - 10); return; }
+    if (c === 'ArrowRight' || c === 'KeyD') { setSens(sensitivity * 100 + 10); return; }
     if (c === 'Minus' || c === 'NumpadSubtract') { setSens(sensitivity * 100 - 10); return; }
     if (c === 'Equal' || c === 'NumpadAdd') { setSens(sensitivity * 100 + 10); return; }
     if (c === 'Enter' || c === 'Space') { activateFocused(); return; }
@@ -530,7 +367,6 @@
       btnHeld[side] = true;
       btn.classList.add('active');
       applyButtonMove();
-      tapVib(18); // 手势内同步发震：即使内核拒绝异步震动，按钮按压也有反馈
       try { btn.setPointerCapture(e.pointerId); } catch (err) {}
     });
     const release = function () {
@@ -594,7 +430,8 @@
       let sdir = 0;
       if (down(14) || axX < -0.6) sdir = -1;
       else if (down(15) || axX > 0.6) sdir = 1;
-      if (sdir !== 0 && focusedEl() === sensRange) {
+      // 手柄菜单左右键同样无条件调灵敏度，和键盘行为一致
+      if (sdir !== 0) {
         const now = performance.now();
         if (sdir !== padSensDir) { setSens(sensitivity * 100 + sdir * 10); padSensDir = sdir; padSensNextAt = now + 420; }
         else if (now >= padSensNextAt) { setSens(sensitivity * 100 + sdir * 10); padSensNextAt = now + 130; }
@@ -660,8 +497,11 @@
   }
 
   function makePlatform(y, prevX) {
-    const w = Math.round(rand(56, 92) / P) * P;
-    const center = clamp((prevX || W / 2) + rand(-140, 140), w / 2 + 6, W - w / 2 - 6);
+    // 新手期（分数 <100）平台更宽、横向偏移更小，容易踩准；分数高了再恢复挑战
+    const easy = score < 100;
+    const w = Math.round(rand(easy ? 76 : 64, easy ? 112 : 100) / P) * P;
+    const off = easy ? 85 : 115;
+    const center = clamp((prevX || W / 2) + rand(-off, off), w / 2 + 6, W - w / 2 - 6);
     const x = Math.round((center - w / 2) / P) * P;
     let type = 'normal';
     const r = Math.random();
@@ -684,11 +524,18 @@
 
   function fillPlatforms() {
     while (topPlatformY > cameraY - H) {
-      const gap = 56 + Math.min(score * 0.05, 16) + rand(-8, 12);
+      // 前期间距更小，跳一下就能到；分数高了逐渐加大
+      const gap = 48 + Math.min(score * 0.04, 14) + rand(-6, 10);
       topPlatformY -= gap;
       const last = platforms[platforms.length - 1];
       const prevX = last ? last.x + last.w / 2 : W / 2;
-      platforms.push(makePlatform(topPlatformY, prevX));
+      // 开局前两个平台几乎正对起始位置，保证第一跳必定接得住
+      const p = makePlatform(topPlatformY, prevX);
+      if (platforms.length <= 2) {
+        p.x = Math.round((W / 2 - p.w / 2) / P) * P;
+        p.baseX = p.x;
+      }
+      platforms.push(p);
     }
   }
 
@@ -729,8 +576,9 @@
     if (player.vy > 0) {
       for (const p of platforms) {
         if (p.dead) continue;
+        // 落地判定放宽：脚部左右各多算 3 像素，减少「差一点没踩到」
         if (prevBottom <= p.y + 3 && currBottom >= p.y &&
-            player.x + player.w / 2 - 6 > p.x && player.x - player.w / 2 + 6 < p.x + p.w) {
+            player.x + player.w / 2 - 3 > p.x && player.x - player.w / 2 + 3 < p.x + p.w) {
           // 破碎平台：第一次踩能正常跳一下，0.35 秒后才碎；碎裂前再踩到会直接碎
           if (p.type === 'broken' && p.cracked) {
             p.dead = true;
@@ -747,7 +595,7 @@
           sJump(p.type === 'spring');
           rumble(p.type === 'spring' ? 120 : 25, p.type === 'spring' ? 0.8 : 0.12, p.type === 'spring' ? 0.6 : 0.08);
           if (p.type === 'broken') { p.cracked = true; p.crackAt = time + 0.35; }
-          if (p.item === 'rocket') { rocketTime = 2.2; p.item = null; sPower(); rumble(260, 0.9, 0.7); }
+          if (p.item === 'rocket') { rocketTime = 2.2; p.item = null; sPower(); rumble(2200, 0.9, 0.7); }
           break;
         }
       }
@@ -771,7 +619,8 @@
         if (e.x <= e.minX || e.x >= e.maxX) { e.vx *= -1; e.x = clamp(e.x, e.minX, e.maxX); }
         if (Math.abs(e.x - player.x) < (e.w + player.w) / 2 - 7 &&
             Math.abs((p.y - 12) - player.y) < (e.h + player.h) / 2 - 7) {
-          if (state === 'PLAYING') gameOver();
+          // 火箭飞行期间无敌，冲刺道具不该被敌人打断
+          if (state === 'PLAYING' && rocketTime <= 0) gameOver();
         }
       }
     }
@@ -803,7 +652,6 @@
       ? '↑↓ 换控件 · ←→ 调灵敏度 · A / Start 确认'
       : '↑↓ 选控件 · ←→ 调灵敏度 · A / Enter 确认';
     playHint.classList.add('hidden');
-    updateVibUI();
     // 焦点默认落在当前选中的操作方式上
     menuFocus = 0;
     const btns = modesEl.querySelectorAll('.mode');
@@ -998,7 +846,6 @@
     })(modeBtns[i]);
   }
   sensRange.addEventListener('click', function () { setFocusTo(sensRange); });
-  if (vibBtn) vibBtn.addEventListener('click', function () { setFocusTo(vibBtn); });
   startBtnEl.addEventListener('click', handleAction);
   document.getElementById('restartBtn').addEventListener('click', restartGame);
   document.getElementById('retryBtn').addEventListener('click', function () {
